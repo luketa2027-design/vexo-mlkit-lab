@@ -1,0 +1,58 @@
+name: VEXO OCR V4 - Windows leve
+on:
+  push:
+    branches: ['lab/ocr-windows-exe-v4-light']
+    paths: ['ocr-windows/**', '.github/workflows/ocr-windows-exe-v4.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - name: Extract source
+        run: Expand-Archive -LiteralPath 'ocr-windows/Laboratorio_OCR_Windows64_Builder_v3.zip' -DestinationPath ocr-build
+      - name: Aplicar revisão V4
+        run: python ocr-windows/patch_v4.py ocr-build/ocr_lab_app.py
+      - name: Install Python dependencies
+        working-directory: ocr-build
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+      - name: Install Tesseract for bundle
+        run: |
+          $tess = 'C:\Program Files\Tesseract-OCR\tesseract.exe'
+          if (!(Test-Path $tess)) { choco install tesseract --yes --no-progress; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          if (!(Test-Path $tess)) { throw 'Tesseract missing from bundle path' }
+          & $tess --version
+      - name: Test actual OCR and optimizer
+        working-directory: ocr-build
+        run: |
+          python -m py_compile ocr_lab_app.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import cv2,numpy as np,optuna,pytesseract; from rapidocr_onnxruntime import RapidOCR; im=np.full((120,480,3),255,np.uint8); cv2.putText(im,'TESTE OCR 1234',(20,75),cv2.FONT_HERSHEY_SIMPLEX,1.2,(0,0,0),2); result,_=RapidOCR()(im); print(result); assert result and any('1234' in x[1] for x in result); pytesseract.pytesseract.tesseract_cmd=r'C:\Program Files\Tesseract-OCR\tesseract.exe'; s=pytesseract.image_to_string(im,config='--psm 7'); print(s); assert '1234' in s; study=optuna.create_study(); study.optimize(lambda t: t.suggest_float('x',0,1),n_trials=3); assert len(study.trials)==3"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows executable
+        working-directory: ocr-build
+        run: |
+          python -m PyInstaller --clean --noconfirm Laboratorio_OCR_64bit.spec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path 'dist/Laboratorio_OCR_Offline_64bit.exe')) { throw 'EXE not found' }
+          Get-FileHash 'dist/Laboratorio_OCR_Offline_64bit.exe' | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Laboratorio_OCR_Offline_V4_Leve_EXE
+          path: ocr-build/dist/Laboratorio_OCR_Offline_64bit.exe
+          if-no-files-found: error
